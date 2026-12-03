@@ -1,16 +1,16 @@
-from collections import Counter
-
 colors = ["r", "o", "y", "g", "b", "v"]
 
 
 def part1(lines: list[str]) -> int:
     return calculate_distance(lines[0])
 
+
 def part2(lines: list[str]) -> int:
     order = ["r", "v", "b", "g", "y", "o"]
     sorted_line = sorted(lines[0], key=order.index)
     joined = str.join("", sorted_line)
     return calculate_distance(joined)
+
 
 def calculate_distance(line: str) -> int:
     index = 0
@@ -22,6 +22,7 @@ def calculate_distance(line: str) -> int:
             index = get_new_index(index)
             distance += 1
     return distance
+
 
 def get_new_index(index: int) -> int:
     if index >= len(colors) - 1:
