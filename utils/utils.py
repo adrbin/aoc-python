@@ -2,7 +2,7 @@ import __main__
 from collections.abc import Callable
 from pathlib import Path
 
-type PuzzleFunction = Callable[[list[str]], int]
+type PuzzleFunction = Callable[[list[str]], int | str]
 
 
 def run(part1: PuzzleFunction, part2: PuzzleFunction, input_file="input.txt", sep="\n"):
