@@ -14,4 +14,4 @@ class PuzzleTestInput(unittest.TestCase):
 
     def test_part2_input(self):
         result = part2(self.input)
-        self.assertEqual(result, "mwnctmhmwnctvhfm")
+        self.assertEqual(result, 8696103807)
