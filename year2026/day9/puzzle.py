@@ -52,7 +52,7 @@ def part1(lines: list[str]) -> int:
         prev_empty = empty
         empty = run_round(board, empty)
 
-    print_board(board)
+    # print_board(board)
 
     print_time = calculate_print_time(board)
 
