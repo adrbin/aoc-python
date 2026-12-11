@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from collections import deque
+from heapq import heappop, heappush
 
 type Maze = list[str]
 type Position = tuple[int, int]
@@ -73,11 +75,30 @@ def find_distance(maze: Maze, start: Position) -> int:
 
 
 def find_distance_part2(maze: Maze, start_positions: list[Position]) -> int:
-    distances: dict[tuple[Position, ...], int] = {tuple(start_positions): 0}
-    stack = [tuple(start_positions)]
-    while len(stack) > 0:
-        position = stack.pop(0)
-        distance = distances[position]
+    shelters = find_char_positions(maze, "S")
+    shelter_distances = {shelter: 0 for shelter in shelters}
+    pending = deque(shelters)
+    directions = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+    while pending:
+        x, y = pending.popleft()
+        for dx, dy in directions:
+            neighbor = (x + dx, y + dy)
+            if (
+                maze[neighbor[1]][neighbor[0]] != "#"
+                and neighbor not in shelter_distances
+            ):
+                shelter_distances[neighbor] = shelter_distances[(x, y)] + 1
+                pending.append(neighbor)
+
+    start = tuple(start_positions)
+    distances: dict[tuple[Position, ...], int] = {start: 0}
+    pending_states = [(max(shelter_distances[p] for p in start), 0, start)]
+    while pending_states:
+        _, distance, position = heappop(pending_states)
+        if distance != distances[position]:
+            continue
+        if all(maze[p[1]][p[0]] == "S" for p in position):
+            return distance
         up = (0, -1)
         right = (1, 0)
         down = (0, 1)
@@ -91,12 +112,15 @@ def find_distance_part2(maze: Maze, start_positions: list[Position]) -> int:
                 )
                 for p in position
             ]
-            if all(maze[n[1]][n[0]] == "S" for n in neighbors):
-                return distance + 1
             neighbors = tuple(neighbors)
-            if neighbors not in distances:
-                distances[neighbors] = distance + 1
-                stack.append(neighbors)
+            next_distance = distance + 1
+            if next_distance < distances.get(neighbors, float("inf")):
+                distances[neighbors] = next_distance
+                heuristic = max(shelter_distances[p] for p in neighbors)
+                heappush(
+                    pending_states,
+                    (next_distance + heuristic, next_distance, neighbors),
+                )
 
     raise ValueError(f"No path for the maze")
 
