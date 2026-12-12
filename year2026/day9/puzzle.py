@@ -15,19 +15,9 @@ PIPE_SHAPES = {
     "J": (True, False, True, False),
 }
 SHAPE_NAMES = tuple(PIPE_SHAPES)
+SHAPE_INDEX = {name: index for index, name in enumerate(SHAPE_NAMES)}
 SHAPES = tuple(PIPE_SHAPES.values())
 OPPOSITE = (1, 0, 3, 2)
-SUPPORT = tuple(
-    tuple(
-        sum(
-            1 << other
-            for other in range(len(SHAPES))
-            if SHAPES[shape][direction] == SHAPES[other][OPPOSITE[direction]]
-        )
-        for shape in range(len(SHAPES))
-    )
-    for direction in range(4)
-)
 
 PRINT_TABLE = {
     "|": 2,
@@ -41,6 +31,11 @@ PRINT_TABLE = {
 
 def part1(lines: list[str]) -> int:
     board = [list(line) for line in lines]
+    deduce_traces(board)
+    return calculate_print_time(board)
+
+
+def deduce_traces(board: Board) -> set[Coord] | None:
     empty: set[Coord] = set()
     for y in range(len(board)):
         for x in range(len(board[y])):
@@ -50,146 +45,134 @@ def part1(lines: list[str]) -> int:
     prev_empty: set[Coord] = set()
     while len(prev_empty) != len(empty):
         prev_empty = empty
-        empty = run_round(board, empty)
-
-    # print_board(board)
-
-    print_time = calculate_print_time(board)
-
-    return print_time
+        next_empty = run_round(board, empty)
+        if next_empty is None:
+            return None
+        empty = next_empty
+    return empty
 
 
 def part2(lines: list[str]) -> int:
-    return calculate_print_time(solve_circuit([list(line) for line in lines]))
+    solved = solve_circuit([list(line) for line in lines])
+    if solved is None:
+        raise ValueError("No single connected circuit matches the board")
+    return calculate_print_time(solved)
 
 
-def solve_circuit(board: Board) -> Board:
-    height, width = len(board), len(board[0])
-    shape_count = len(SHAPE_NAMES)
-    all_shapes = (1 << shape_count) - 1
-    neighbors = [
-        [
-            (y - 1) * width + x if y else None,
-            (y + 1) * width + x if y + 1 < height else None,
-            y * width + x - 1 if x else None,
-            y * width + x + 1 if x + 1 < width else None,
-        ]
-        for y in range(height)
-        for x in range(width)
-    ]
-    domains = [
-        0 if tile == "#" else all_shapes if tile == "." else 1 << SHAPE_NAMES.index(tile)
-        for row in board
-        for tile in row
-    ]
-
-    def propagate(current: list[int], queue: list[tuple[int, int]]) -> bool:
-        while queue:
-            cell, direction = queue.pop()
-            old_domain = current[cell]
-            neighbor = neighbors[cell][direction]
-            new_domain = 0
-            for shape in range(shape_count):
-                if not old_domain & (1 << shape):
-                    continue
-                supported = (
-                    not SHAPES[shape][direction]
-                    if neighbor is None or current[neighbor] == 0
-                    else SUPPORT[direction][shape] & current[neighbor]
-                )
-                if supported:
-                    new_domain |= 1 << shape
-            if new_domain == old_domain:
-                continue
-            if new_domain == 0:
-                return False
-            current[cell] = new_domain
-            for direction, other in enumerate(neighbors[cell]):
-                if other is not None:
-                    queue.append((other, OPPOSITE[direction]))
-        return True
-
-    def loop_status(current: list[int]) -> bool | None:
-        pipe_count = sum(domain != 0 for domain in current)
-        forced = [[] for _ in current]
-        for cell, domain in enumerate(current):
-            if domain == 0:
-                continue
-            for direction in (1, 3):
-                neighbor = neighbors[cell][direction]
-                if neighbor is not None and current[neighbor] and all(
-                    not domain & (1 << shape)
-                    or SHAPES[shape][direction]
-                    for shape in range(shape_count)
-                ):
-                    forced[cell].append(neighbor)
-                    forced[neighbor].append(cell)
-
-        seen = set()
-        for cell, domain in enumerate(current):
-            if not domain or cell in seen:
-                continue
-            component, stack = [], [cell]
-            while stack:
-                node = stack.pop()
-                if node in seen:
-                    continue
-                seen.add(node)
-                component.append(node)
-                stack.extend(forced[node])
-            if all(len(forced[node]) == 2 for node in component):
-                return len(component) == pipe_count
-        return None
-
-    def search(current: list[int], queue: list[tuple[int, int]]) -> list[int] | None:
-        if not propagate(current, queue):
+def solve_circuit(board: Board) -> Board | None:
+    while True:
+        empty = deduce_traces(board)
+        if empty is None:
             return None
-        status = loop_status(current)
-        if status is not None:
-            return current if status else None
-
-        cell = min(
-            (i for i, domain in enumerate(current) if domain.bit_count() > 1),
-            key=lambda i: current[i].bit_count(),
-            default=-1,
+        if has_early_loop(board):
+            return None
+        if not empty:
+            return board
+        choices = {coord: possible_shapes(board, *coord) for coord in empty}
+        if not propagate_choices(choices):
+            return None
+        (x, y), shapes = min(
+            choices.items(), key=lambda item: (len(item[1]), item[0][1], item[0][0])
         )
-        if cell < 0:
-            return None
-
-        for shape in range(shape_count):
-            option = 1 << shape
-            if not current[cell] & option:
-                continue
-            branch = current[:]
-            branch[cell] = option
-            branch_queue = [
-                (neighbor, OPPOSITE[direction])
-                for direction, neighbor in enumerate(neighbors[cell])
-                if neighbor is not None
-            ]
-            solution = search(branch, branch_queue)
+        for shape in shapes:
+            branch = [row[:] for row in board]
+            branch[y][x] = shape
+            solution = solve_circuit(branch)
             if solution is not None:
                 return solution
         return None
 
-    initial_queue = [
-        (cell, direction)
-        for cell, domain in enumerate(domains)
-        if domain
-        for direction in range(4)
+
+def possible_shapes(board: Board, x: int, y: int) -> list[str]:
+    result = []
+    for name, shape in zip(SHAPE_NAMES, SHAPES):
+        fits = True
+        for direction, (dx, dy) in enumerate(((0, -1), (0, 1), (-1, 0), (1, 0))):
+            neighbor = get_char(board, x + dx, y + dy)
+            if neighbor == ".":
+                continue
+            connected = (
+                SHAPES[SHAPE_INDEX[neighbor]][OPPOSITE[direction]]
+                if neighbor != "#"
+                else False
+            )
+            if shape[direction] != connected:
+                fits = False
+                break
+        if fits:
+            result.append(name)
+    return result
+
+
+def propagate_choices(choices: dict[Coord, list[str]]) -> bool:
+    directions = ((0, -1), (0, 1), (-1, 0), (1, 0))
+    queue = [
+        (coord, neighbor, direction)
+        for coord in choices
+        for direction, (dx, dy) in enumerate(directions)
+        if (neighbor := (coord[0] + dx, coord[1] + dy)) in choices
     ]
-    solution = search(domains, initial_queue)
-    if solution is None:
-        raise ValueError("No single connected circuit matches the board")
+    while queue:
+        coord, neighbor, direction = queue.pop()
+        remaining = [
+            name
+            for name in choices[coord]
+            if any(
+                SHAPES[SHAPE_INDEX[name]][direction]
+                == SHAPES[SHAPE_INDEX[other]][OPPOSITE[direction]]
+                for other in choices[neighbor]
+            )
+        ]
+        if not remaining:
+            return False
+        if len(remaining) == len(choices[coord]):
+            continue
+        choices[coord] = remaining
+        x, y = coord
+        for other_direction, (dx, dy) in enumerate(directions):
+            other = (x + dx, y + dy)
+            if other in choices and other != neighbor:
+                queue.append((other, coord, OPPOSITE[other_direction]))
+    return True
 
-    solved = [row[:] for row in board]
-    for cell, domain in enumerate(solution):
-        if domain:
-            solved[cell // width][cell % width] = SHAPE_NAMES[domain.bit_length() - 1]
-    return solved
+
+def has_early_loop(board: Board) -> bool:
+    traces = sum(tile != "#" for row in board for tile in row)
+    pipes = {
+        (x, y)
+        for y, row in enumerate(board)
+        for x, tile in enumerate(row)
+        if tile not in (".", "#")
+    }
+    connections = {coord: set() for coord in pipes}
+    for x, y in pipes:
+        shape = SHAPES[SHAPE_INDEX[board[y][x]]]
+        for direction, (dx, dy) in ((1, (0, 1)), (3, (1, 0))):
+            nx, ny = x + dx, y + dy
+            if (nx, ny) in pipes and shape[direction] and SHAPES[
+                SHAPE_INDEX[board[ny][nx]]
+            ][OPPOSITE[direction]]:
+                connections[(x, y)].add((nx, ny))
+                connections[(nx, ny)].add((x, y))
+
+    seen = set()
+    for start in pipes:
+        if start in seen:
+            continue
+        component, stack = set(), [start]
+        while stack:
+            coord = stack.pop()
+            if coord in component:
+                continue
+            component.add(coord)
+            seen.add(coord)
+            stack.extend(connections[coord] - component)
+        if len(component) < traces and all(len(connections[coord]) == 2 for coord in component):
+            return True
+    return False
 
 
-def run_round(board: Board, empty: set[Coord]) -> set[Coord]:
+def run_round(board: Board, empty: set[Coord]) -> set[Coord] | None:
     new_empty: set[Coord] = set()
     for coord in empty:
         up = get_char(board, coord[0], coord[1] - 1)
@@ -226,12 +209,14 @@ def run_round(board: Board, empty: set[Coord]) -> set[Coord]:
             new_empty.add(coord)
             continue
 
+        if char not in possible_shapes(board, *coord):
+            return None
         board[coord[1]][coord[0]] = char
 
     return new_empty
 
 
-def get_char(board: Board, x: int, y: int) -> str | None:
+def get_char(board: Board, x: int, y: int) -> str:
     if x < 0 or x >= len(board[0]) or y < 0 or y >= len(board):
         return "#"
 
